@@ -48,6 +48,11 @@ export interface SayMessage {
   interruptAssistantEnabled?: boolean;
 }
 
+export interface StartCallOptions {
+  /** Copied at start for this request only; custom headers reject redirects. Authorization and Content-Type are managed by the SDK. */
+  requestHeaders?: Record<string, string>;
+}
+
 type VapiClientToServerMessage =
   | AddMessageMessage
   | ControlMessages
@@ -244,7 +249,19 @@ export default class Vapi extends VapiEventEmitter {
     squad?: CreateSquadDTO | string,
     workflow?: CreateWorkflowDTO | string,
     workflowOverrides?: WorkflowOverrides,
+    options?: StartCallOptions,
   ): Promise<Call | null> {
+    const requestHeaders = options?.requestHeaders
+      ? Object.fromEntries(
+          Object.entries(options.requestHeaders).filter(([name]) => {
+            const normalizedName = name.toLowerCase();
+            return (
+              normalizedName !== 'authorization' &&
+              normalizedName !== 'content-type'
+            );
+          }),
+        )
+      : undefined;
     const startTime = Date.now();
     
     // Input validation with detailed error messages
@@ -302,7 +319,9 @@ export default class Vapi extends VapiEventEmitter {
           workflow: typeof workflow === 'string' ? undefined : workflow,
           workflowId: typeof workflow === 'string' ? workflow : undefined,
           workflowOverrides,
-        })
+        }, requestHeaders && Object.keys(requestHeaders).length > 0
+          ? { headers: requestHeaders, redirect: 'error' }
+          : undefined)
       ).data;
       
       const webCallDuration = Date.now() - webCallStartTime;

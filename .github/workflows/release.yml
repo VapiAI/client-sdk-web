@@ -4,47 +4,50 @@ on:
   release:
     types: [published]
 
+permissions: {}
+
+concurrency:
+  group: npm-release
+  cancel-in-progress: false
+
 jobs:
-  release:
+  verify:
+    name: Verify and package release
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      dist_tag: ${{ steps.release.outputs.dist_tag }}
     steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4
+      - name: Checkout release tag
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          ref: refs/tags/${{ github.event.release.tag_name }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version-file: 'package.json'
-          registry-url: 'https://registry.npmjs.org'
+          node-version: "24"
+          package-manager-cache: false
 
-      - name: Extract version from tag
-        id: extract_version
-        run: |
-          VERSION=${GITHUB_REF#refs/tags/v}
-          echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
-          echo "Extracted version: $VERSION"
-
-      - name: Verify version matches package.json
-        run: |
-          PACKAGE_VERSION=$(node -p "require('./package.json').version")
-          TAG_VERSION=${{ steps.extract_version.outputs.VERSION }}
-          
-          echo "Package.json version: $PACKAGE_VERSION"
-          echo "Tag version: $TAG_VERSION"
-          
-          if [ "$PACKAGE_VERSION" != "$TAG_VERSION" ]; then
-            echo "❌ Version mismatch! Package.json version ($PACKAGE_VERSION) does not match tag version ($TAG_VERSION)"
-            echo "Please ensure the package.json version matches the release tag before publishing."
-            exit 1
-          fi
-          
-          echo "✅ Version verification passed: $PACKAGE_VERSION = $TAG_VERSION"
+      - name: Verify tag and merged release PR
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          IS_PRERELEASE: ${{ github.event.release.prerelease }}
+        run: node scripts/verify-release.cjs
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Verify release policy tests
+        run: node --test scripts/verify-release.test.cjs
 
       - name: Build
         run: npm run build
@@ -52,18 +55,130 @@ jobs:
       - name: Run tests
         run: npm test
 
-      - name: Publish to npm
+      - name: Pack npm artifact
+        id: package
         run: |
-          if [[ "${{ github.event.release.prerelease }}" == "true" ]]; then
-            if [[ "${{ steps.extract_version.outputs.VERSION }}" == *"alpha"* ]]; then
-              npm publish --access public --tag alpha
-            elif [[ "${{ steps.extract_version.outputs.VERSION }}" == *"beta"* ]]; then
-              npm publish --access public --tag beta
-            else
-              npm publish --access public --tag next
-            fi
-          else
-            npm publish --access public
-          fi
+          set -euo pipefail
+          tarball="$(npm pack --json | jq -r '.[0].filename')"
+          test -f "$tarball"
+          echo "tarball=${tarball}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload npm artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: npm-package
+          path: ${{ steps.package.outputs.tarball }}
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish to npm
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - name: Set up Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - name: Download npm artifact
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: npm-package
+          path: .release
+
+      - name: Publish to npm with OIDC
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          DIST_TAG: ${{ needs.verify.outputs.dist_tag }}
+        run: |
+          set -euo pipefail
+
+          tarballs=(.release/*.tgz)
+          if [[ "${#tarballs[@]}" != "1" || ! -f "${tarballs[0]}" ]]; then
+            echo "::error::Exactly one packaged npm artifact must be downloaded."
+            exit 1
+          fi
+          tarball="${tarballs[0]}"
+          tar -xOf "$tarball" package/package.json > .release/package.json
+          node -e '
+            const metadata = require("./.release/package.json");
+            if (metadata.name !== "@vapi-ai/web" || metadata.version !== process.env.VERSION ||
+                metadata.repository.url !== "git+https://github.com/VapiAI/client-sdk-web.git") {
+              throw new Error("Packaged name, version, or repository does not match this release.");
+            }
+          '
+
+          if [[ "$DIST_TAG" == "legacy-2.3" ]]; then
+            npm view @vapi-ai/web dist-tags.latest --json --prefer-online > .release/latest-before.json
+          fi
+
+          npm publish "$tarball" --access public --tag "$DIST_TAG"
+
+          if [[ "$DIST_TAG" == "legacy-2.3" ]]; then
+            npm view @vapi-ai/web dist-tags.latest --json --prefer-online > .release/latest-after.json
+            if ! cmp -s .release/latest-before.json .release/latest-after.json; then
+              echo "::error::npm latest changed during the maintenance release; investigate without modifying latest."
+              exit 1
+            fi
+          fi
+
+  notify:
+    name: Notify Slack
+    if: ${{ always() }}
+    needs: [verify, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    env:
+      SLACK_WEBHOOK_URL: ${{ secrets.PRODUCTION_RELEASE_OBSERVABILITY_SLACK_WEBHOOK }}
+    steps:
+      - name: Send release result
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_URL: ${{ github.event.release.html_url }}
+          VERIFY_RESULT: ${{ needs.verify.result }}
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$SLACK_WEBHOOK_URL" ]]; then
+            echo "::error::PRODUCTION_RELEASE_OBSERVABILITY_SLACK_WEBHOOK is not available to this repository."
+            exit 1
+          fi
+
+          version="${VERSION:-${RELEASE_TAG#v}}"
+          status="failed"
+          if [[ "$VERIFY_RESULT" == "success" && "$PUBLISH_RESULT" == "success" ]]; then
+            status="succeeded"
+          fi
+
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          npm_url="https://www.npmjs.com/package/@vapi-ai/web/v/${version}"
+          text="$(cat <<EOF
+          *Web SDK npm release ${status}*
+          *Repo:* \`${GITHUB_REPOSITORY}\`
+          *Version:* \`@vapi-ai/web@${version}\`
+          *Initiated by:* \`${GITHUB_ACTOR}\`
+          *Release:* <${RELEASE_URL}|${RELEASE_TAG}>
+          *npm:* <${npm_url}|View package>
+          *Workflow:* <${run_url}|View run>
+          EOF
+          )"
+
+          payload="$(jq -n --arg text "$text" '{text: $text}')"
+          curl --fail --show-error --silent \
+            --connect-timeout 10 \
+            --max-time 30 \
+            --request POST \
+            --header 'Content-Type: application/json' \
+            --data "$payload" \
+            "$SLACK_WEBHOOK_URL"

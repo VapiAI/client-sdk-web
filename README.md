@@ -52,6 +52,16 @@ vapi.start('your-assistant-id');
 
 The `start` method will initiate a new call.
 
+To add headers to a single web-call creation request, pass `StartCallOptions` as the sixth argument:
+
+```javascript
+vapi.start('your-assistant-id', undefined, undefined, undefined, undefined, {
+  requestHeaders: { 'X-Request-ID': 'your-request-id' },
+});
+```
+
+Headers are copied when `start` is called and do not carry over to later calls. The SDK manages `Authorization` and `Content-Type`; overrides of those headers are ignored regardless of casing. Requests with custom headers reject redirects so those headers stay confined to the create-call endpoint. Calls without custom headers retain their existing redirect behavior.
+
 You can override existing assistant parameters or set variables with the `assistant_overrides` parameter.
 Assume the first message is `Hey, {{name}} how are you?` and you want to set the value of `name` to `John`:
 
