@@ -281,7 +281,23 @@ describe("Vapi", () => {
   describe("startRecording", () => {
     it("should start a recording", () => {
       vapi.startRecording();
-      expect(mockCall.startRecording).toHaveBeenCalled();
+      expect(mockCall.startRecording).toHaveBeenCalledWith({
+        width: 1280,
+        height: 720,
+        backgroundColor: "#FF1F2D3D",
+        layout: { preset: "default" },
+      });
+    });
+
+    it("uses an explicit recording resolution", () => {
+      vapi.startRecording({ resolution: "1080p" });
+
+      expect(mockCall.startRecording).toHaveBeenCalledWith({
+        width: 1920,
+        height: 1080,
+        backgroundColor: "#FF1F2D3D",
+        layout: { preset: "default" },
+      });
     });
 
     it("should throw when call object is not available", () => {
@@ -878,6 +894,45 @@ describe("Vapi video recording start", () => {
       errorMsg: noTokenErrorMsg,
     });
     expect(events.order).toEqual(["call-start-success", "recording-error"]);
+  });
+
+  it("retries at the server-resolved resolution when start() gets no token", async () => {
+    webCallResolveOnce({ videoRecordingResolution: "1080p" });
+    const vapi = new Vapi("dummy_token");
+    vapi.on("recording-error", () => vapi.startRecording());
+
+    await vapi.start("dummy_assistant_id");
+    await flushTimers();
+
+    expect(mockDailyCall.startRecording).toHaveBeenCalledWith({
+      width: 1920,
+      height: 1080,
+      backgroundColor: "#FF1F2D3D",
+      layout: { preset: "default" },
+    });
+  });
+
+  it("retries at the server-resolved resolution when a server start fails during reconnect()", async () => {
+    startFailedDeliverDuringJoin();
+    const vapi = new Vapi("dummy_token");
+    vapi.on("recording-error", () => vapi.startRecording());
+
+    await vapi.reconnect({
+      ...baseWebCall,
+      artifactPlan: { videoRecordingEnabled: true },
+      transport: {
+        callToken: "tok",
+        videoRecordingStartMode: "server",
+        videoRecordingResolution: "1080p",
+      },
+    });
+
+    expect(mockDailyCall.startRecording).toHaveBeenCalledWith({
+      width: 1920,
+      height: 1080,
+      backgroundColor: "#FF1F2D3D",
+      layout: { preset: "default" },
+    });
   });
 
   it("reconnect() labels a server-mode token as started by the server", async () => {

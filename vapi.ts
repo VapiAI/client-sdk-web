@@ -210,6 +210,12 @@ type VideoRecordingStartMode = NonNullable<
   CreateWebCallDTO['videoRecordingStartMode']
 >;
 
+type VideoRecordingResolution = '720p' | '1080p';
+
+type StartRecordingOptions = {
+  resolution?: VideoRecordingResolution;
+};
+
 // The app message Vapi sends when it couldn't start a server-mode recording.
 const VIDEO_RECORDING_START_FAILED_MESSAGE_TYPE = 'video-recording.start-failed';
 
@@ -315,6 +321,7 @@ type WebCall = {
   transport?: {
     callToken?: string;
     videoRecordingStartMode?: VideoRecordingStartMode;
+    videoRecordingResolution?: VideoRecordingResolution;
   };
 }
 
@@ -411,6 +418,7 @@ class VapiEventEmitter extends EventEmitter {
 export default class Vapi extends VapiEventEmitter {
   private started: boolean = false;
   private call: DailyCall | null = null;
+  private videoRecordingResolution?: VideoRecordingResolution;
   private audioPlayer: HTMLAudioElement | null = null;
   // Survives teardown so the caller's choice persists across calls.
   private desiredVolume: number | null = null;
@@ -664,6 +672,7 @@ export default class Vapi extends VapiEventEmitter {
       // stop. Without a token the SDK emits recording-error and starts
       // nothing.
       const transport = webCall?.transport as WebCall['transport'];
+      this.videoRecordingResolution = transport?.videoRecordingResolution;
       const callToken = transport?.callToken;
       const isRecordingStartedByServer =
         transport?.videoRecordingStartMode === 'server';
@@ -1571,14 +1580,17 @@ export default class Vapi extends VapiEventEmitter {
    * retry automatically, so if you receive 'recording-error' (e.g. the
    * recording start timed out), you can call this method again a few seconds
    * later to retry.
+   *
+   * Without an explicit resolution, uses the call's preset or 720p.
    */
-  public startRecording(): void {
+  public startRecording(opts?: StartRecordingOptions): void {
     if (!this.call) {
       throw new Error('Call object is not available.');
     }
+    const is1080p = (opts?.resolution ?? this.videoRecordingResolution) === '1080p';
     this.call.startRecording({
-      width: 1280,
-      height: 720,
+      width: is1080p ? 1920 : 1280,
+      height: is1080p ? 1080 : 720,
       backgroundColor: '#FF1F2D3D',
       layout: {
         preset: 'default',
@@ -1651,6 +1663,7 @@ export default class Vapi extends VapiEventEmitter {
       // user left, the token starts a new one. In server mode it starts
       // nothing. Without a token the SDK emits recording-error and starts
       // nothing.
+      this.videoRecordingResolution = webCall?.transport?.videoRecordingResolution;
       const callToken = webCall?.transport?.callToken;
       const isRecordingStartedByServer =
         webCall?.transport?.videoRecordingStartMode === 'server';
