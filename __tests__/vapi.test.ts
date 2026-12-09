@@ -912,6 +912,21 @@ describe("Vapi video recording start", () => {
     });
   });
 
+  it("uses an explicit recording resolution instead of the call's preset", async () => {
+    webCallResolveOnce({ callToken: "tok", videoRecordingResolution: "1080p" });
+    const vapi = new Vapi("dummy_token");
+
+    await vapi.start("dummy_assistant_id");
+    vapi.startRecording({ resolution: "720p" });
+
+    expect(mockDailyCall.startRecording).toHaveBeenCalledWith({
+      width: 1280,
+      height: 720,
+      backgroundColor: "#FF1F2D3D",
+      layout: { preset: "default" },
+    });
+  });
+
   it("retries at the server-resolved resolution when a server start fails during reconnect()", async () => {
     startFailedDeliverDuringJoin();
     const vapi = new Vapi("dummy_token");

@@ -213,8 +213,15 @@ type VideoRecordingStartMode = NonNullable<
 type VideoRecordingResolution = '720p' | '1080p';
 
 type StartRecordingOptions = {
+  /** Overrides the call's recording preset. If omitted, uses the call's preset or 720p. */
   resolution?: VideoRecordingResolution;
 };
+
+const DEFAULT_VIDEO_RECORDING_SIZE = { width: 1280, height: 720 };
+const VIDEO_RECORDING_SIZES = new Map<VideoRecordingResolution, { width: number; height: number }>([
+  ['720p', DEFAULT_VIDEO_RECORDING_SIZE],
+  ['1080p', { width: 1920, height: 1080 }],
+]);
 
 // The app message Vapi sends when it couldn't start a server-mode recording.
 const VIDEO_RECORDING_START_FAILED_MESSAGE_TYPE = 'video-recording.start-failed';
@@ -315,6 +322,9 @@ type WebCall = {
    * `videoRecordingStartMode` is `server` when Vapi starts the recording, and
    * is absent when video recording is off or the server-side start couldn't
    * be set up.
+   *
+   * `videoRecordingResolution` is the server-resolved preset used by
+   * `startRecording()` unless explicitly overridden.
    *
    * call.transport
    */
@@ -1587,10 +1597,10 @@ export default class Vapi extends VapiEventEmitter {
     if (!this.call) {
       throw new Error('Call object is not available.');
     }
-    const is1080p = (opts?.resolution ?? this.videoRecordingResolution) === '1080p';
+    const resolution = opts?.resolution ?? this.videoRecordingResolution ?? '720p';
+    const size = VIDEO_RECORDING_SIZES.get(resolution) ?? DEFAULT_VIDEO_RECORDING_SIZE;
     this.call.startRecording({
-      width: is1080p ? 1920 : 1280,
-      height: is1080p ? 1080 : 720,
+      ...size,
       backgroundColor: '#FF1F2D3D',
       layout: {
         preset: 'default',
