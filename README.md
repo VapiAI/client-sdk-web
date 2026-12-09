@@ -160,6 +160,8 @@ vapi.start(assistantId, undefined, undefined, undefined, undefined, {
 
 Recording start is asynchronous: success is signaled by the `recording-started` event and failure by the `recording-error` event.
 
+Set `artifactPlan.videoRecordingResolution` to `'1080p'` to record at 1920×1080 instead of the default 1280×720 (`'720p'`). The SDK uses the call's resolved preset when you retry with `startRecording()`. Older SDK versions still retry at 720p.
+
 A failed recording start is not retried automatically. Use `startRecording()` and `stopRecording()` to control the recording yourself. For example, to retry after a failure:
 
 ```javascript
