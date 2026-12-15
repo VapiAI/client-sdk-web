@@ -488,7 +488,14 @@ export default class Vapi extends VapiEventEmitter {
     }
     this.audioPlayer = null;
     this.pendingAudioBuilds.clear();
-    this.speakingTimeout = null;
+    this.clearSpeakingTimeout();
+  }
+
+  private clearSpeakingTimeout() {
+    if (this.speakingTimeout) {
+      clearTimeout(this.speakingTimeout);
+      this.speakingTimeout = null;
+    }
   }
 
   private isMobileDevice() {
@@ -1207,7 +1214,7 @@ export default class Vapi extends VapiEventEmitter {
     }
     this.audioPlayer = null;
     this.pendingAudioBuilds.clear();
-    this.speakingTimeout = null;
+    this.clearSpeakingTimeout();
   }
 
   /**
